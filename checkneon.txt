@@ -1,0 +1,168 @@
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+local ClientData = ReplicatedStorage:WaitForChild("ClientModules")
+	:WaitForChild("Core")
+	:WaitForChild("ClientData")
+
+local NEON_AGE_NAMES = {
+	[1] = "Reborn",
+	[2] = "Twinkle",
+	[3] = "Sparkle",
+	[4] = "Flare",
+	[5] = "Sunshine",
+	[6] = "Luminous",
+}
+
+local alreadyTriggered = false
+
+local function getPlayerData()
+	local ok, data = pcall(function()
+		return require(ClientData).get_data()[LocalPlayer.Name]
+	end)
+
+	if not ok or not data then
+		warn("Không lấy được player data")
+		return nil
+	end
+
+	return data
+end
+
+local function formatPetName(rawName)
+	if type(rawName) ~= "string" then
+		return tostring(rawName)
+	end
+
+	local prefixes = {
+		"^sugarfest_2026_",
+		"^winterfest_2025_",
+		"^halloween_2024_",
+		"^lunar_2025_",
+	}
+
+	for _, pattern in ipairs(prefixes) do
+		rawName = rawName:gsub(pattern, "")
+	end
+
+	rawName = rawName:gsub("_", " ")
+	rawName = rawName:gsub("(%a)([%w']*)", function(first, rest)
+		return first:upper() .. rest:lower()
+	end)
+
+	return rawName
+end
+
+local function normalizeName(str)
+	if type(str) ~= "string" then
+		return ""
+	end
+	return str:gsub("%s+", ""):lower()
+end
+
+local function getPetType(pet, index)
+	local rawName = pet.kind
+		or pet.id
+		or pet.name
+		or (pet.properties and (pet.properties.kind or pet.properties.id or pet.properties.name))
+		or ("pet_" .. tostring(index))
+
+	return formatPetName(rawName)
+end
+
+local function isNeonPet(pet)
+	return pet and pet.properties and pet.properties.neon == true
+end
+
+local function getPetAge(pet)
+	if not pet or not pet.properties then
+		return 0
+	end
+
+	local age = tonumber(pet.properties.age) or 0
+
+	if age < 1 then
+		age = 1
+	elseif age > 6 then
+		age = 6
+	end
+
+	return age
+end
+
+local function getNeonAgeName(age)
+	return NEON_AGE_NAMES[age] or ("Unknown(" .. tostring(age) .. ")")
+end
+
+local function petMatchesConfig(pet, petType)
+	local configName = tostring(Config["name pet"] or "")
+	local configNeon = Config["neon"] == true
+	local configAge = tonumber(Config["age"]) or 0
+
+	if normalizeName(petType) ~= normalizeName(configName) then
+		return false
+	end
+
+	if configNeon and not isNeonPet(pet) then
+		return false
+	end
+
+	if getPetAge(pet) ~= configAge then
+		return false
+	end
+
+	return true
+end
+
+local function checkPets()
+	local playerData = getPlayerData()
+	if not playerData then
+		return
+	end
+
+	if not playerData.inventory or not playerData.inventory.pets then
+		warn("Không tìm thấy inventory.pets")
+		return
+	end
+
+	local pets = playerData.inventory.pets
+	local matchedCount = 0
+	local configAge = tonumber(Config["age"]) or 0
+	local minRequired = tonumber(Config["min"]) or 0
+
+	for index, pet in pairs(pets) do
+		if type(pet) == "table" then
+			local petType = getPetType(pet, index)
+
+			if petMatchesConfig(pet, petType) then
+				matchedCount += 1
+			end
+		end
+	end
+
+	warn(string.format(
+		"[PET CHECK] name=%s | neon=%s | age=%d(%s) | found=%d | min=%d",
+		tostring(Config["name pet"]),
+		tostring(Config["neon"]),
+		configAge,
+		getNeonAgeName(configAge),
+		matchedCount,
+		minRequired
+	))
+
+	if matchedCount >= minRequired then
+		if not alreadyTriggered then
+			alreadyTriggered = true
+			warn("[PET CHECK] Đủ điều kiện, bắt đầu ChangeToFolder...")
+			changeFolderIfMatched()
+		end
+	else
+		alreadyTriggered = false
+		warn("[PET CHECK] Không đủ điều kiện")
+	end
+end
+
+while task.wait(3) do
+	checkPets()
+end
